@@ -1,0 +1,91 @@
+{
+  "name": "@pliuz/sdk",
+  "version": "0.1.0",
+  "description": "Human-in-the-loop approval gates for AI agents — pause function calls for human review, then resume or abort.",
+  "keywords": [
+    "ai",
+    "agents",
+    "approval",
+    "audit",
+    "human-in-the-loop",
+    "llm",
+    "guardrails",
+    "vercel-ai-sdk"
+  ],
+  "homepage": "https://pliuz.dev",
+  "bugs": "https://github.com/mwhitex/pliuz/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mwhitex/pliuz.git",
+    "directory": "sdk-typescript"
+  },
+  "license": "Apache-2.0",
+  "author": "Pliuz",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    },
+    "./adapters/ai": {
+      "types": "./dist/adapters/ai.d.ts",
+      "import": "./dist/adapters/ai.js",
+      "require": "./dist/adapters/ai.cjs"
+    }
+  },
+  "files": [
+    "dist",
+    "examples",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18.17.0"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "scripts": {
+    "build": "tsup",
+    "dev": "tsup --watch",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "typecheck": "tsc --noEmit",
+    "lint": "echo 'ESLint config pending — tracked as post-0.1.0 improvement' && exit 0",
+    "format": "prettier --write src test",
+    "clean": "rm -rf dist",
+    "prepublishOnly": "npm run clean && npm run typecheck && npm run test && npm run build"
+  },
+  "peerDependencies": {
+    "ai": ">=4.0.0"
+  },
+  "peerDependenciesMeta": {
+    "ai": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@typescript-eslint/eslint-plugin": "^8.0.0",
+    "@typescript-eslint/parser": "^8.0.0",
+    "@vitest/coverage-v8": "^2.1.0",
+    "ai": "^4.0.0",
+    "eslint": "^9.0.0",
+    "msw": "^2.6.0",
+    "prettier": "^3.3.0",
+    "react": "^19.0.0",
+    "tsup": "^8.3.0",
+    "typescript": "^5.7.0",
+    "vitest": "^2.1.0",
+    "yaml": "^2.9.0",
+    "zod": "^3.23.0"
+  }
+}

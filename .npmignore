@@ -1,0 +1,12 @@
+node_modules
+src
+test
+coverage
+.turbo
+tsconfig.json
+tsup.config.ts
+vitest.config.ts
+*.test.ts
+*.tsbuildinfo
+.eslintrc*
+.prettierrc*
