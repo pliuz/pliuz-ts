@@ -30,9 +30,10 @@ import { PliuzClient } from './client.js'
 import {
   PliuzApprovalExpiredError,
   PliuzApprovalTimeoutError,
+  PliuzEditNotApplicableError,
   PliuzRejectedError,
 } from './errors.js'
-import { applyRedaction } from './redaction.js'
+import { applyRedaction, REDACTED_PLACEHOLDER } from './redaction.js'
 import type {
   ApprovalRequest,
   ExecutionStatus,
@@ -76,6 +77,15 @@ export interface GatedOptions<TArgs extends readonly unknown[]> {
 
   /** Optional originator (default: { type: 'system' }). */
   originator?: Originator
+
+  /**
+   * Map human-EDITED args (approval decided with action='edit') back onto
+   * the wrapped function's argument tuple. Required to honor edits when a
+   * custom `toolArgs` mapper is used (the SDK cannot invert an arbitrary
+   * mapper). Without it, an edited approval throws
+   * PliuzEditNotApplicableError instead of executing the original args.
+   */
+  applyFinalArgs?: (finalArgs: Record<string, unknown>, originalArgs: TArgs) => TArgs
 }
 
 const TERMINAL_OK = new Set<string>(['approved'])
@@ -106,7 +116,11 @@ export function gated<TArgs extends readonly unknown[], TResult>(
     const sendArgs = redactPaths && redactPaths.length > 0
       ? applyRedaction(rawArgs, redactPaths)
       : rawArgs
-    const idempotencyKey = idempotencyKeyFor(toolName, sendArgs, options.sessionId)
+    // Key over PRE-redaction args: hashing the redacted payload collapses
+    // calls that differ only in a redacted field (two transfers to different
+    // IBANs) into one key — the second would replay the first's approval.
+    // Only the truncated SHA-256 leaves the process, never the raw values.
+    const idempotencyKey = idempotencyKeyFor(toolName, rawArgs, options.sessionId)
     const metadata: Record<string, unknown> = {}
     if (options.policy) metadata.policy = options.policy
 
@@ -129,6 +143,7 @@ export function gated<TArgs extends readonly unknown[], TResult>(
       throw new PliuzApprovalExpiredError(approvalId)
     }
 
+    let approval: ApprovalRequest | null = null
     if (!TERMINAL_OK.has(response.status)) {
       // Poll
       const deadline = Date.now() + timeoutMs
@@ -137,22 +152,36 @@ export function gated<TArgs extends readonly unknown[], TResult>(
           throw new PliuzApprovalTimeoutError(approvalId, timeoutMs)
         }
         await sleep(pollIntervalMs)
-        const approval = await activeClient.getApproval(approvalId)
+        approval = await activeClient.getApproval(approvalId)
         if (terminalOrThrow(approval)) break
       }
+    } else if (response.is_replay) {
+      // Replayed already-approved request: a human may have EDITED the args
+      // (final_args). Fresh auto-approvals can't carry edits — skip the fetch.
+      approval = await activeClient.getApproval(approvalId)
     }
 
-    // Execute + report
+    // Honor human edits: execute final_args, NEVER the original args when
+    // the approver changed them.
+    let callArgs = args
+    const finalArgs = approval?.final_args ?? null
+    if (finalArgs) {
+      callArgs = resolveEditedArgs(approvalId, rawArgs, finalArgs, args, options)
+    }
+
+    // Execute + report. The report is AWAITED: on serverless (Vercel/Lambda)
+    // the runtime freezes once the handler resolves, so a fire-and-forget
+    // report is routinely never sent — silently losing the audit loop.
     const started = Date.now()
     try {
-      const result = await fn(...args)
+      const result = await fn(...callArgs)
       const latencyMs = Date.now() - started
-      void safeReport(activeClient, approvalId, 'success', null, latencyMs, result)
+      await safeReport(activeClient, approvalId, 'success', null, latencyMs, result, redactPaths)
       return result
     } catch (e) {
       const latencyMs = Date.now() - started
       const errMsg = e instanceof Error ? e.message : String(e)
-      void safeReport(activeClient, approvalId, 'error', errMsg.slice(0, 2000), latencyMs, null)
+      await safeReport(activeClient, approvalId, 'error', errMsg.slice(0, 2000), latencyMs, null, redactPaths)
       throw e
     }
   }
@@ -193,6 +222,54 @@ function canonicalJSON(value: unknown): string {
   )
 }
 
+/**
+ * Merge human-edited final_args over the original raw args. final_args is
+ * authoritative (the edit modal pre-fills the FULL tool_args JSON), except
+ * values left as the redaction placeholder — those are echoes of what we
+ * sent; restore the original raw value rather than executing '<redacted>'.
+ */
+function mergeFinalArgs(raw: unknown, final: unknown): unknown {
+  if (isPlainRecord(raw) && isPlainRecord(final)) {
+    const out: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(final)) {
+      out[k] = k in raw ? mergeFinalArgs(raw[k], v) : v
+    }
+    return out
+  }
+  if (final === REDACTED_PLACEHOLDER) return raw
+  return final
+}
+
+function isPlainRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v)
+}
+
+/**
+ * Map human-edited args back onto the wrapped function's argument tuple.
+ *
+ * - custom `applyFinalArgs` mapper → caller decides.
+ * - default toolArgs mapper ({ args: [...] }) → use the edited array.
+ * - custom toolArgs mapper without applyFinalArgs → PliuzEditNotApplicableError:
+ *   executing the ORIGINAL args after a human approved something ELSE would
+ *   make the audit trail misrepresent what was approved vs executed.
+ */
+function resolveEditedArgs<TArgs extends readonly unknown[]>(
+  approvalId: string,
+  rawArgs: Record<string, unknown>,
+  finalArgs: Record<string, unknown>,
+  originalArgs: TArgs,
+  options: GatedOptions<TArgs>,
+): TArgs {
+  const merged = mergeFinalArgs(rawArgs, finalArgs) as Record<string, unknown>
+  if (options.applyFinalArgs) {
+    return options.applyFinalArgs(merged, originalArgs)
+  }
+  if (options.toolArgs === undefined && Array.isArray(merged.args)) {
+    return merged.args as unknown as TArgs
+  }
+  throw new PliuzEditNotApplicableError(approvalId, merged)
+}
+
 function terminalOrThrow(approval: ApprovalRequest): boolean {
   if (TERMINAL_OK.has(approval.status)) return true
   if (TERMINAL_REJECT.has(approval.status)) {
@@ -211,13 +288,20 @@ async function safeReport(
   errorMessage: string | null,
   latencyMs: number,
   result: unknown,
+  redactPaths: readonly string[] | undefined,
 ): Promise<void> {
   let excerpt: string | null = null
   if (result != null) {
+    // The caller's redact paths apply to the RESULT too: a tool that
+    // receives a redacted SSN often returns it. Without this the excerpt
+    // re-leaked exactly the fields marked as never-leave-process.
+    const toDump = redactPaths && redactPaths.length > 0 && isPlainRecord(result)
+      ? applyRedaction(result, redactPaths)
+      : result
     try {
-      excerpt = JSON.stringify(result).slice(0, 2000)
+      excerpt = JSON.stringify(toDump).slice(0, 2000)
     } catch {
-      excerpt = String(result).slice(0, 2000)
+      excerpt = String(toDump).slice(0, 2000)
     }
   }
   try {

@@ -30,7 +30,7 @@ import type {
   ExecutionResult,
 } from './types.js'
 
-export const DEFAULT_BASE_URL = 'https://pliuz-dev.vercel.app'
+export const DEFAULT_BASE_URL = 'https://pliuz.com'
 export const DEFAULT_TIMEOUT_MS = 30_000
 export const DEFAULT_MAX_RETRIES = 3
 export const ENV_API_KEY = 'PLIUZ_API_KEY'
@@ -45,7 +45,7 @@ export interface PliuzClientOptions {
 
   /**
    * Base URL (no trailing slash). Defaults to `process.env.PLIUZ_BASE_URL`
-   * or `https://pliuz-dev.vercel.app`.
+   * or `https://pliuz.com`.
    */
   baseUrl?: string
 

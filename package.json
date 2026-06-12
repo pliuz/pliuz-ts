@@ -1,6 +1,6 @@
 {
   "name": "@pliuz/sdk",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Human-in-the-loop approval gates for AI agents — pause function calls for human review, then resume or abort.",
   "keywords": [
     "ai",
@@ -12,12 +12,11 @@
     "guardrails",
     "vercel-ai-sdk"
   ],
-  "homepage": "https://pliuz.dev",
-  "bugs": "https://github.com/mwhitex/pliuz/issues",
+  "homepage": "https://pliuz.com",
+  "bugs": "https://github.com/pliuz/pliuz-ts/issues",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/mwhitex/pliuz.git",
-    "directory": "sdk-typescript"
+    "url": "git+https://github.com/pliuz/pliuz-ts.git"
   },
   "license": "Apache-2.0",
   "author": "Pliuz",

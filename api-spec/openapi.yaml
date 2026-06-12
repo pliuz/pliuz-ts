@@ -1,0 +1,1016 @@
+openapi: 3.1.0
+info:
+  version: 0.1.0
+  title: Pliuz API
+  description: |-
+    HTTP API for the Pliuz human-approval + audit-trail control plane.
+
+    This spec covers the SDK-facing surface only. Admin UI, Slack OAuth, and cron endpoints are intentionally omitted — they are internal to the Pliuz product.
+
+    See https://github.com/mwhitex/pliuz (private, until public B2D launch).
+  contact:
+    name: Pliuz
+    url: https://pliuz.dev
+servers:
+  - url: https://pliuz-dev.vercel.app
+    description: Development / staging
+  - url: https://api.pliuz.dev
+    description: Production (planned)
+tags:
+  - name: Approvals
+    description: Create, fetch, and report execution outcomes for approval requests.
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-Pliuz-Api-Key
+      description: Per-agent API key issued by Pliuz. Pass as the `X-Pliuz-Api-Key` header on every SDK request. NEVER place in query strings (logged by webservers + analytics).
+  schemas:
+    Originator:
+      type: object
+      properties:
+        type:
+          type: string
+          enum:
+            - user
+            - cron
+            - system
+        id:
+          type:
+            - string
+            - "null"
+          maxLength: 256
+      required:
+        - type
+      description: Who initiated the action that needs approval.
+    ApprovalRequestStatus:
+      type: string
+      enum:
+        - pending
+        - approved
+        - rejected
+        - expired
+      description: Lifecycle state of an approval request.
+    CreateApprovalInput:
+      type: object
+      properties:
+        tool_name:
+          type: string
+          minLength: 1
+          maxLength: 128
+        tool_args:
+          type: object
+          additionalProperties: {}
+        context_messages:
+          type:
+            - array
+            - "null"
+          items:
+            type: string
+          maxItems: 20
+        originator:
+          type: object
+          properties:
+            type:
+              type: string
+              enum:
+                - user
+                - cron
+                - system
+            id:
+              type:
+                - string
+                - "null"
+              maxLength: 256
+          default:
+            type: system
+          required:
+            - type
+        session_id:
+          type:
+            - string
+            - "null"
+          maxLength: 256
+        client_metadata:
+          type:
+            - object
+            - "null"
+          additionalProperties: {}
+        idempotency_key:
+          type:
+            - string
+            - "null"
+          minLength: 1
+          maxLength: 128
+      required:
+        - tool_name
+        - tool_args
+      description: Body for POST /api/v1/approvals.
+    CreateApprovalResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum:
+            - pending
+            - approved
+            - rejected
+            - expired
+        expires_at:
+          type:
+            - string
+            - "null"
+        matched_policy_id:
+          type:
+            - string
+            - "null"
+          format: uuid
+        is_replay:
+          type: boolean
+        message:
+          type: string
+      required:
+        - id
+        - status
+        - expires_at
+        - matched_policy_id
+        - is_replay
+        - message
+      description: Response for POST /api/v1/approvals. Returns same shape on idempotent replay (status=200) and new creation (status=201).
+    ApprovalRequest:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenant_id:
+          type: string
+          format: uuid
+        agent_id:
+          type: string
+          format: uuid
+        tool_id:
+          type:
+            - string
+            - "null"
+          format: uuid
+        tool_name:
+          type: string
+        tool_args:
+          type: object
+          additionalProperties: {}
+        final_args:
+          type:
+            - object
+            - "null"
+          additionalProperties: {}
+        context_messages:
+          type:
+            - array
+            - "null"
+          items:
+            type: string
+        originator:
+          type: object
+          properties:
+            type:
+              type: string
+              enum:
+                - user
+                - cron
+                - system
+            id:
+              type:
+                - string
+                - "null"
+              maxLength: 256
+          required:
+            - type
+        session_id:
+          type:
+            - string
+            - "null"
+        client_metadata:
+          type:
+            - object
+            - "null"
+          additionalProperties: {}
+        idempotency_key:
+          type:
+            - string
+            - "null"
+        status:
+          type: string
+          enum:
+            - pending
+            - approved
+            - rejected
+            - expired
+        matched_policy_id:
+          type:
+            - string
+            - "null"
+          format: uuid
+        approver_user_id:
+          type:
+            - string
+            - "null"
+          format: uuid
+        decision_reason:
+          type:
+            - string
+            - "null"
+        expires_at:
+          type:
+            - string
+            - "null"
+        decided_at:
+          type:
+            - string
+            - "null"
+        execution_status:
+          type:
+            - string
+            - "null"
+          enum:
+            - success
+            - error
+            - null
+        execution_reported_at:
+          type:
+            - string
+            - "null"
+        created_at:
+          type: string
+      required:
+        - id
+        - tenant_id
+        - agent_id
+        - tool_id
+        - tool_name
+        - tool_args
+        - final_args
+        - context_messages
+        - originator
+        - session_id
+        - client_metadata
+        - idempotency_key
+        - status
+        - matched_policy_id
+        - approver_user_id
+        - decision_reason
+        - expires_at
+        - decided_at
+        - execution_status
+        - execution_reported_at
+        - created_at
+      description: Full approval request resource. Returned by GET /api/v1/approvals/{id}.
+    ExecutionInput:
+      type: object
+      properties:
+        status:
+          type: string
+          enum:
+            - success
+            - error
+        error:
+          type:
+            - string
+            - "null"
+          maxLength: 2048
+        latency_ms:
+          type:
+            - integer
+            - "null"
+          minimum: 0
+          maximum: 3600000
+        target_response_excerpt:
+          type:
+            - string
+            - "null"
+          maxLength: 2048
+      required:
+        - status
+      description: Body for POST /api/v1/approvals/{id}/execution. Reports the outcome of running the approved action.
+    ExecutionResult:
+      type: object
+      properties:
+        approval_id:
+          type: string
+          format: uuid
+        execution_status:
+          type: string
+          enum:
+            - success
+            - error
+        reported_at:
+          type: string
+          description: ISO 8601 timestamp when the execution was recorded
+        event_seq:
+          type: integer
+          minimum: 0
+          description: Monotonic sequence number of the audit event
+      required:
+        - approval_id
+        - execution_status
+        - reported_at
+        - event_seq
+      description: Response for POST /api/v1/approvals/{id}/execution.
+    ApiError:
+      type: object
+      properties:
+        error:
+          type: string
+          description: Machine-readable error code (e.g. `invalid_body`, `UnauthorizedError`).
+        message:
+          type: string
+          description: Human-readable error message.
+        details:
+          type: object
+          additionalProperties: {}
+          description: Optional structured detail (e.g. Zod flatten output for 400 responses).
+      required:
+        - error
+        - message
+      description: Standard error envelope returned for every non-2xx response.
+  parameters: {}
+paths:
+  /api/v1/approvals:
+    post:
+      summary: Create an approval request
+      description: |-
+        Creates a new approval request. The matching policy decides whether the request is auto-approved, auto-rejected, or queued for human review (status=pending).
+
+        Idempotent on `idempotency_key`: if the same key was used within the tenant in the last 24h, returns the existing approval with `is_replay=true` and HTTP 200 instead of 201.
+      tags:
+        - Approvals
+      security:
+        - ApiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                tool_name:
+                  type: string
+                  minLength: 1
+                  maxLength: 128
+                tool_args:
+                  type: object
+                  additionalProperties: {}
+                context_messages:
+                  type:
+                    - array
+                    - "null"
+                  items:
+                    type: string
+                  maxItems: 20
+                originator:
+                  type: object
+                  properties:
+                    type:
+                      type: string
+                      enum:
+                        - user
+                        - cron
+                        - system
+                    id:
+                      type:
+                        - string
+                        - "null"
+                      maxLength: 256
+                  default:
+                    type: system
+                  required:
+                    - type
+                session_id:
+                  type:
+                    - string
+                    - "null"
+                  maxLength: 256
+                client_metadata:
+                  type:
+                    - object
+                    - "null"
+                  additionalProperties: {}
+                idempotency_key:
+                  type:
+                    - string
+                    - "null"
+                  minLength: 1
+                  maxLength: 128
+              required:
+                - tool_name
+                - tool_args
+      responses:
+        "200":
+          description: Idempotent replay — existing approval returned (is_replay=true)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  status:
+                    type: string
+                    enum:
+                      - pending
+                      - approved
+                      - rejected
+                      - expired
+                  expires_at:
+                    type:
+                      - string
+                      - "null"
+                  matched_policy_id:
+                    type:
+                      - string
+                      - "null"
+                    format: uuid
+                  is_replay:
+                    type: boolean
+                  message:
+                    type: string
+                required:
+                  - id
+                  - status
+                  - expires_at
+                  - matched_policy_id
+                  - is_replay
+                  - message
+        "201":
+          description: New approval created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  status:
+                    type: string
+                    enum:
+                      - pending
+                      - approved
+                      - rejected
+                      - expired
+                  expires_at:
+                    type:
+                      - string
+                      - "null"
+                  matched_policy_id:
+                    type:
+                      - string
+                      - "null"
+                    format: uuid
+                  is_replay:
+                    type: boolean
+                  message:
+                    type: string
+                required:
+                  - id
+                  - status
+                  - expires_at
+                  - matched_policy_id
+                  - is_replay
+                  - message
+        "400":
+          description: Invalid request body (Zod validation failed)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    description: Machine-readable error code (e.g. `invalid_body`, `UnauthorizedError`).
+                  message:
+                    type: string
+                    description: Human-readable error message.
+                  details:
+                    type: object
+                    additionalProperties: {}
+                    description: Optional structured detail (e.g. Zod flatten output for 400 responses).
+                required:
+                  - error
+                  - message
+                description: Standard error envelope returned for every non-2xx response.
+        "401":
+          description: Missing or invalid `X-Pliuz-Api-Key`
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    description: Machine-readable error code (e.g. `invalid_body`, `UnauthorizedError`).
+                  message:
+                    type: string
+                    description: Human-readable error message.
+                  details:
+                    type: object
+                    additionalProperties: {}
+                    description: Optional structured detail (e.g. Zod flatten output for 400 responses).
+                required:
+                  - error
+                  - message
+                description: Standard error envelope returned for every non-2xx response.
+        "422":
+          description: No policy matched the request (tenant must define a catch-all policy)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    description: Machine-readable error code (e.g. `invalid_body`, `UnauthorizedError`).
+                  message:
+                    type: string
+                    description: Human-readable error message.
+                  details:
+                    type: object
+                    additionalProperties: {}
+                    description: Optional structured detail (e.g. Zod flatten output for 400 responses).
+                required:
+                  - error
+                  - message
+                description: Standard error envelope returned for every non-2xx response.
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    description: Machine-readable error code (e.g. `invalid_body`, `UnauthorizedError`).
+                  message:
+                    type: string
+                    description: Human-readable error message.
+                  details:
+                    type: object
+                    additionalProperties: {}
+                    description: Optional structured detail (e.g. Zod flatten output for 400 responses).
+                required:
+                  - error
+                  - message
+                description: Standard error envelope returned for every non-2xx response.
+  /api/v1/approvals/{id}:
+    get:
+      summary: Get an approval request
+      description: |-
+        Returns the current state of an approval request. Used by SDK polling to detect when status transitions from `pending` → `approved` / `rejected` / `expired`.
+
+        Scope: the API key's tenant. Cross-tenant access returns 404 (intentional — avoids enumeration oracle).
+      tags:
+        - Approvals
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+            description: UUID of the approval request
+            example: 550e8400-e29b-41d4-a716-446655440000
+          required: true
+          description: UUID of the approval request
+          name: id
+          in: path
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  tenant_id:
+                    type: string
+                    format: uuid
+                  agent_id:
+                    type: string
+                    format: uuid
+                  tool_id:
+                    type:
+                      - string
+                      - "null"
+                    format: uuid
+                  tool_name:
+                    type: string
+                  tool_args:
+                    type: object
+                    additionalProperties: {}
+                  final_args:
+                    type:
+                      - object
+                      - "null"
+                    additionalProperties: {}
+                  context_messages:
+                    type:
+                      - array
+                      - "null"
+                    items:
+                      type: string
+                  originator:
+                    type: object
+                    properties:
+                      type:
+                        type: string
+                        enum:
+                          - user
+                          - cron
+                          - system
+                      id:
+                        type:
+                          - string
+                          - "null"
+                        maxLength: 256
+                    required:
+                      - type
+                  session_id:
+                    type:
+                      - string
+                      - "null"
+                  client_metadata:
+                    type:
+                      - object
+                      - "null"
+                    additionalProperties: {}
+                  idempotency_key:
+                    type:
+                      - string
+                      - "null"
+                  status:
+                    type: string
+                    enum:
+                      - pending
+                      - approved
+                      - rejected
+                      - expired
+                  matched_policy_id:
+                    type:
+                      - string
+                      - "null"
+                    format: uuid
+                  approver_user_id:
+                    type:
+                      - string
+                      - "null"
+                    format: uuid
+                  decision_reason:
+                    type:
+                      - string
+                      - "null"
+                  expires_at:
+                    type:
+                      - string
+                      - "null"
+                  decided_at:
+                    type:
+                      - string
+                      - "null"
+                  execution_status:
+                    type:
+                      - string
+                      - "null"
+                    enum:
+                      - success
+                      - error
+                      - null
+                  execution_reported_at:
+                    type:
+                      - string
+                      - "null"
+                  created_at:
+                    type: string
+                required:
+                  - id
+                  - tenant_id
+                  - agent_id
+                  - tool_id
+                  - tool_name
+                  - tool_args
+                  - final_args
+                  - context_messages
+                  - originator
+                  - session_id
+                  - client_metadata
+                  - idempotency_key
+                  - status
+                  - matched_policy_id
+                  - approver_user_id
+                  - decision_reason
+                  - expires_at
+                  - decided_at
+                  - execution_status
+                  - execution_reported_at
+                  - created_at
+        "401":
+          description: Missing or invalid `X-Pliuz-Api-Key`
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    description: Machine-readable error code (e.g. `invalid_body`, `UnauthorizedError`).
+                  message:
+                    type: string
+                    description: Human-readable error message.
+                  details:
+                    type: object
+                    additionalProperties: {}
+                    description: Optional structured detail (e.g. Zod flatten output for 400 responses).
+                required:
+                  - error
+                  - message
+                description: Standard error envelope returned for every non-2xx response.
+        "404":
+          description: Approval not found (or belongs to a different tenant)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    description: Machine-readable error code (e.g. `invalid_body`, `UnauthorizedError`).
+                  message:
+                    type: string
+                    description: Human-readable error message.
+                  details:
+                    type: object
+                    additionalProperties: {}
+                    description: Optional structured detail (e.g. Zod flatten output for 400 responses).
+                required:
+                  - error
+                  - message
+                description: Standard error envelope returned for every non-2xx response.
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    description: Machine-readable error code (e.g. `invalid_body`, `UnauthorizedError`).
+                  message:
+                    type: string
+                    description: Human-readable error message.
+                  details:
+                    type: object
+                    additionalProperties: {}
+                    description: Optional structured detail (e.g. Zod flatten output for 400 responses).
+                required:
+                  - error
+                  - message
+                description: Standard error envelope returned for every non-2xx response.
+  /api/v1/approvals/{id}/execution:
+    post:
+      summary: Report execution outcome
+      description: |-
+        After an approval transitions to `approved` and the SDK actually executes the gated function, the agent MUST report back the outcome (success or error). This closes the audit loop.
+
+        Constraints:
+        - The approval must be in `approved` state
+        - Only the originating agent (same `agent_id` as the approval) can report
+        - Single-shot: a second report returns 409
+      tags:
+        - Approvals
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+            description: UUID of the approval request
+            example: 550e8400-e29b-41d4-a716-446655440000
+          required: true
+          description: UUID of the approval request
+          name: id
+          in: path
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status:
+                  type: string
+                  enum:
+                    - success
+                    - error
+                error:
+                  type:
+                    - string
+                    - "null"
+                  maxLength: 2048
+                latency_ms:
+                  type:
+                    - integer
+                    - "null"
+                  minimum: 0
+                  maximum: 3600000
+                target_response_excerpt:
+                  type:
+                    - string
+                    - "null"
+                  maxLength: 2048
+              required:
+                - status
+      responses:
+        "200":
+          description: Execution recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  approval_id:
+                    type: string
+                    format: uuid
+                  execution_status:
+                    type: string
+                    enum:
+                      - success
+                      - error
+                  reported_at:
+                    type: string
+                    description: ISO 8601 timestamp when the execution was recorded
+                  event_seq:
+                    type: integer
+                    minimum: 0
+                    description: Monotonic sequence number of the audit event
+                required:
+                  - approval_id
+                  - execution_status
+                  - reported_at
+                  - event_seq
+                description: Response for POST /api/v1/approvals/{id}/execution.
+        "400":
+          description: Invalid request body (Zod validation failed)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    description: Machine-readable error code (e.g. `invalid_body`, `UnauthorizedError`).
+                  message:
+                    type: string
+                    description: Human-readable error message.
+                  details:
+                    type: object
+                    additionalProperties: {}
+                    description: Optional structured detail (e.g. Zod flatten output for 400 responses).
+                required:
+                  - error
+                  - message
+                description: Standard error envelope returned for every non-2xx response.
+        "401":
+          description: Missing or invalid `X-Pliuz-Api-Key`
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    description: Machine-readable error code (e.g. `invalid_body`, `UnauthorizedError`).
+                  message:
+                    type: string
+                    description: Human-readable error message.
+                  details:
+                    type: object
+                    additionalProperties: {}
+                    description: Optional structured detail (e.g. Zod flatten output for 400 responses).
+                required:
+                  - error
+                  - message
+                description: Standard error envelope returned for every non-2xx response.
+        "403":
+          description: Agent mismatch — only the originating agent can report execution
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    description: Machine-readable error code (e.g. `invalid_body`, `UnauthorizedError`).
+                  message:
+                    type: string
+                    description: Human-readable error message.
+                  details:
+                    type: object
+                    additionalProperties: {}
+                    description: Optional structured detail (e.g. Zod flatten output for 400 responses).
+                required:
+                  - error
+                  - message
+                description: Standard error envelope returned for every non-2xx response.
+        "404":
+          description: Approval not found
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    description: Machine-readable error code (e.g. `invalid_body`, `UnauthorizedError`).
+                  message:
+                    type: string
+                    description: Human-readable error message.
+                  details:
+                    type: object
+                    additionalProperties: {}
+                    description: Optional structured detail (e.g. Zod flatten output for 400 responses).
+                required:
+                  - error
+                  - message
+                description: Standard error envelope returned for every non-2xx response.
+        "409":
+          description: Execution already reported (single-shot)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    description: Machine-readable error code (e.g. `invalid_body`, `UnauthorizedError`).
+                  message:
+                    type: string
+                    description: Human-readable error message.
+                  details:
+                    type: object
+                    additionalProperties: {}
+                    description: Optional structured detail (e.g. Zod flatten output for 400 responses).
+                required:
+                  - error
+                  - message
+                description: Standard error envelope returned for every non-2xx response.
+        "422":
+          description: Approval is not in `approved` state
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    description: Machine-readable error code (e.g. `invalid_body`, `UnauthorizedError`).
+                  message:
+                    type: string
+                    description: Human-readable error message.
+                  details:
+                    type: object
+                    additionalProperties: {}
+                    description: Optional structured detail (e.g. Zod flatten output for 400 responses).
+                required:
+                  - error
+                  - message
+                description: Standard error envelope returned for every non-2xx response.
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    description: Machine-readable error code (e.g. `invalid_body`, `UnauthorizedError`).
+                  message:
+                    type: string
+                    description: Human-readable error message.
+                  details:
+                    type: object
+                    additionalProperties: {}
+                    description: Optional structured detail (e.g. Zod flatten output for 400 responses).
+                required:
+                  - error
+                  - message
+                description: Standard error envelope returned for every non-2xx response.
+webhooks: {}

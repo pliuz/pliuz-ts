@@ -18,8 +18,14 @@ import { describe, expect, it } from 'vitest'
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = dirname(__filename)
 
-// sdk-typescript/test/contract.test.ts → sdk-typescript → pliuz → api-spec
-const SPEC_PATH = resolve(__dirname, '..', '..', 'api-spec', 'openapi.yaml')
+// Monorepo: pliuz/api-spec/openapi.yaml (2 dirs arriba). Mirror publico
+// (pliuz-ts): copia vendoreada en la raiz del repo (1 dir arriba). Si no
+// existe en ninguno, el suite FALLA en vez de pasar en falso.
+const SPEC_CANDIDATES = [
+  resolve(__dirname, '..', '..', 'api-spec', 'openapi.yaml'), // monorepo
+  resolve(__dirname, '..', 'api-spec', 'openapi.yaml'), // mirror
+]
+const SPEC_PATH = SPEC_CANDIDATES.find((p) => existsSync(p)) ?? SPEC_CANDIDATES[0]!
 
 interface SchemaShape {
   type?: string

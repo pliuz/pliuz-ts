@@ -46,6 +46,7 @@ export {
   PliuzRejectedError,
   PliuzApprovalExpiredError,
   PliuzApprovalTimeoutError,
+  PliuzEditNotApplicableError,
   errorForStatus,
 } from './errors.js'
 export {

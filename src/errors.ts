@@ -196,6 +196,30 @@ export class PliuzApprovalTimeoutError extends PliuzError {
   }
 }
 
+/**
+ * A human approved with EDITED args (action='edit') but the SDK cannot map
+ * `final_args` back onto the wrapped function's parameters. The SDK refuses
+ * to execute the ORIGINAL (unapproved) args — that would make the audit
+ * trail lie about what was approved vs executed. Carries `finalArgs` so the
+ * caller can apply the edit manually, or pass an `applyFinalArgs` mapper in
+ * GatedOptions to handle edits automatically.
+ */
+export class PliuzEditNotApplicableError extends PliuzError {
+  constructor(
+    public readonly approvalId: string,
+    public readonly finalArgs: Record<string, unknown>,
+  ) {
+    super(
+      `approval ${approvalId} was approved with edited args, but they cannot be ` +
+        'mapped back to the wrapped function (custom toolArgs mapper without ' +
+        'applyFinalArgs, or incompatible shape) — refusing to execute the ' +
+        'original (unapproved) args. Apply e.finalArgs manually.',
+    )
+    this.name = 'PliuzEditNotApplicableError'
+    Object.setPrototypeOf(this, new.target.prototype)
+  }
+}
+
 const STATUS_TO_ERROR: Record<number, new (s: number, c: string, m: string, d?: Record<string, unknown>) => PliuzApiError> = {
   400: PliuzValidationError,
   401: PliuzAuthError,

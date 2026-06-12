@@ -2,20 +2,9 @@
 
 [![npm](https://img.shields.io/npm/v/@pliuz/sdk)](https://www.npmjs.com/package/@pliuz/sdk)
 [![Node](https://img.shields.io/node/v/@pliuz/sdk)](https://www.npmjs.com/package/@pliuz/sdk)
-[![License](https://img.shields.io/npm/l/@pliuz/sdk)](https://github.com/pliuz/pliuz-ts/blob/main/LICENSE)
+[![License](https://img.shields.io/npm/l/@pliuz/sdk)](https://github.com/pliuz/pliuz-ts/blob/main/sdk-typescript/LICENSE)
 
 > **Human-in-the-loop approval gates for AI agents.** Wrap any function in `gated()` to pause execution, route the call to a human approver via Pliuz, then resume — or abort — based on the decision. Every call is audited.
-
-> ## ⚠️ Status: Early access (v0.1.x)
->
-> Pliuz is in active development. The SDK API is **stable for the documented surface** (`gated()`, `PliuzClient`, error classes, adapters) but may evolve based on design partner feedback.
->
-> - **Production use**: yes, with design-partner pricing + direct founder support
-> - **Pin to a minor version**: `npm install @pliuz/sdk@^0.1.0`
-> - **Expect breaking changes between 0.x minors**: yes, semver-compliant pre-1.0 behavior
-> - **v1.0 timeline**: when we hit 10 paying customers (currently 0 — targeting Q3 2026)
->
-> Questions or issues? Open a [GitHub Discussion](https://github.com/pliuz/pliuz-ts/discussions) or email `founder@pliuz.com`.
 
 ```typescript
 import { gated } from '@pliuz/sdk'
@@ -55,7 +44,7 @@ Requires Node ≥ 18.17 (uses native `fetch` + `AbortController`).
 
 ### 1. Get an API key
 
-Sign up at [pliuz.dev](https://pliuz.dev), create an agent in the dashboard, copy the key.
+Sign up at [pliuz.com](https://pliuz.com/signup), create an agent in the dashboard, copy the key.
 
 ### 2. Set the env var
 
@@ -110,9 +99,10 @@ yourFn(...args)                                  yourFn(...args)
 - **Dual ESM/CJS** — works in any modern Node project
 - **First-class TypeScript** — fully typed, including narrow error subclasses
 - **Idempotency** via deterministic key hashing — safe to retry from anywhere
-- **Client-side redaction** — sensitive fields never leave your process plaintext
-- **Cancellable** via `AbortSignal` (pass `timeoutMs`)
-- **Single-shot execution reporting** — closes the audit loop automatically
+- **Client-side redaction** — sensitive fields never leave your process plaintext (applied to tool args AND the execution excerpt)
+- **Bounded waiting** via `timeoutMs` (first-class `AbortSignal` cancellation is on the roadmap — not shipped yet)
+- **Human edits honored** — if an approver edits the args, the edited args execute (or a typed error is thrown), never the original ones
+- **Single-shot execution reporting** — awaited before your call returns, closing the audit loop reliably on serverless
 - **Typed errors** — `PliuzRejectedError`, `PliuzApprovalExpiredError`, `PliuzPolicyError`, etc.
 - **Vercel AI SDK adapter** — `gatedTool()` wraps `tool({...})` from `ai` so existing AI SDK agents gate transparently
 
@@ -260,7 +250,7 @@ The wrapped tool preserves `description` and `parameters` — the LLM sees it id
 | Env var | Default | Purpose |
 |---|---|---|
 | `PLIUZ_API_KEY` | _(required)_ | Per-agent API key. `pli_live_...` format. |
-| `PLIUZ_BASE_URL` | `https://pliuz-dev.vercel.app` | Override for self-hosted or staging. |
+| `PLIUZ_BASE_URL` | `https://pliuz.com` | Override for self-hosted or staging. |
 
 All env vars can be passed as `PliuzClient` constructor options:
 
@@ -272,24 +262,40 @@ new PliuzClient({ apiKey: 'pli_live_...', baseUrl: 'https://pliuz.mycompany.com'
 
 ## Production tips
 
-### Idempotency
+### Idempotency — read this before relying on it
 
-`gated()` automatically generates a deterministic `idempotency_key` per call — same args → same key. The backend dedupes within 24 h, so safe to retry from anywhere (queues, retry loops, agent restarts).
+`gated()` automatically generates a deterministic `idempotency_key` per call from `(tool_name, args, sessionId)`. The key is hashed over the **pre-redaction** args (only the truncated SHA-256 leaves your process), so two calls that differ only in a redacted field get **different** keys — each needs its own approval.
+
+**Important:** the backend currently dedupes on this key with **no time window** — a `(tool_name, args, sessionId)` combination that was approved once is replayed as approved on every identical future call (and a rejected one stays rejected). The dedupe exists for HTTP-retry safety, but with the default `sessionId: undefined` it also applies across runs and days. **If your agent legitimately repeats identical calls (crons, recurring jobs), set a per-run `sessionId`** so each run gets its own approval:
 
 ```typescript
-const refund = gated({ policy: 'refund' }, async (id: string, cents: number) => {
-  // ...
-})
-
-// Calling twice in a 24h window → only 1 approval request created.
-// Same human decision applies to both. No duplicate refunds.
-await refund('cus_123', 5000)
-await refund('cus_123', 5000)
+const refund = gated(
+  { policy: 'refund', sessionId: runId },  // scope approvals to this run
+  async (id: string, cents: number) => { /* ... */ },
+)
 ```
+
+Within one run, retries are then safe: same args → one approval request, one human decision.
+
+> A bounded server-side dedupe window is planned; until then treat the replay semantics above as the contract.
 
 ### Cross-language idempotency
 
-The idempotency hash algorithm is identical to the [Python SDK](https://pypi.org/project/pliuz/). A call from Python + a call from TypeScript with the same `tool_name`, `tool_args`, and `sessionId` produces the same key.
+The hash algorithm matches the [Python SDK](https://pypi.org/project/pliuz/) for ASCII string/integer payloads. Known divergence: non-ASCII strings and float-typed numbers serialize differently between `JSON.stringify` and Python's `json.dumps`, producing different keys — don't rely on cross-language dedupe for those payloads yet.
+
+### When the approver edits the args
+
+If a human decides with **Edit & Approve**, `gated()` executes the **edited** `final_args`, never the original call. With the default `toolArgs` mapper this is automatic. With a custom `toolArgs` mapper, provide `applyFinalArgs` to map the edited object back onto your function's arguments — otherwise the SDK throws `PliuzEditNotApplicableError` (it refuses to run args the human did not approve):
+
+```typescript
+const refund = gated(
+  {
+    toolArgs: (id: string, cents: number) => ({ customer_id: id, amount_cents: cents }),
+    applyFinalArgs: (fa, [id]) => [id, fa.amount_cents as number] as const,
+  },
+  async (id: string, cents: number) => { /* ... */ },
+)
+```
 
 ### Custom timeouts per call
 
@@ -303,7 +309,7 @@ If polling exceeds `timeoutMs`, you get `PliuzApprovalTimeoutError`. **Your wrap
 
 ### Edge / Bun / Deno
 
-The SDK uses only `fetch` + `AbortController` + `crypto.createHash`. Should work in any modern runtime that exposes these (Bun, Deno via `npm:` specifier, Vercel Edge, Cloudflare Workers). Not tested in CI — file an issue if you hit anything.
+The HTTP layer uses native `fetch` + `AbortController`, but `gated()` imports `node:crypto` at module load — so today the SDK requires a Node-compatible runtime: **Node ≥ 18.17, Bun, Deno (via `npm:`), and Cloudflare Workers with `nodejs_compat`**. **Vercel Edge runtime is NOT supported yet** (no `node:crypto` there); use the Node.js runtime for routes that import this SDK. A Web-Crypto build is on the roadmap.
 
 ---
 
@@ -331,11 +337,9 @@ See [`examples/`](./examples) for runnable scripts:
 
 ## Links
 
-- **Docs**: https://pliuz.dev/docs
+- **Docs**: https://pliuz.com/docs
 - **GitHub**: https://github.com/pliuz/pliuz-ts
 - **Issues**: https://github.com/pliuz/pliuz-ts/issues
-- **Discussions**: https://github.com/pliuz/pliuz-ts/discussions
-- **Python SDK**: https://github.com/pliuz/pliuz-py
 - **Python SDK**: [`pliuz`](https://pypi.org/project/pliuz/)
 
 ---

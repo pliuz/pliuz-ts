@@ -3,6 +3,7 @@ import {
   PliuzApprovalExpiredError,
   PliuzApprovalTimeoutError,
   PliuzClient,
+  PliuzEditNotApplicableError,
   PliuzRejectedError,
   gated,
 } from '../src/index.js'
@@ -312,5 +313,178 @@ describe('gated()', () => {
     const key2 = (creates[1]?.body as { idempotency_key: string }).idempotency_key
     expect(key1).toBe(key2)
     expect(key1).toMatch(/^g_/)
+  })
+
+  it('derives DIFFERENT keys for calls differing only in a redacted field', async () => {
+    // Regression: hashing the redacted payload collapsed two transfers to
+    // different IBANs into one key — the second replayed the first's approval.
+    const { fetch: f, calls } = makeFetchMock([
+      (u, init) =>
+        u.endsWith('/api/v1/approvals') && init.method === 'POST'
+          ? { status: 201, body: createResponse('approved') }
+          : null,
+      (u) =>
+        u.endsWith('/execution') ? { status: 200, body: executionResponse() } : null,
+    ])
+    client = new PliuzClient({ apiKey: 'k', baseUrl: BASE_URL, fetch: f })
+
+    const fn = gated(
+      {
+        client,
+        redact: ['iban'],
+        toolArgs: (iban: string, cents: number) => ({ iban, cents }),
+      },
+      (_iban: string, cents: number) => cents,
+    )
+    await fn('DE89-ALICE', 9000)
+    await fn('DE89-MALLORY', 9000)
+
+    const creates = calls.filter((c) => c.url.endsWith('/api/v1/approvals'))
+    expect(creates).toHaveLength(2)
+    const bodies = creates.map((c) => c.body as { idempotency_key: string; tool_args: { iban: string } })
+    // Both payloads redacted on the wire…
+    expect(bodies[0]?.tool_args.iban).toBe('<redacted>')
+    expect(bodies[1]?.tool_args.iban).toBe('<redacted>')
+    // …but the keys MUST differ (hashed pre-redaction).
+    expect(bodies[0]?.idempotency_key).not.toBe(bodies[1]?.idempotency_key)
+  })
+
+  // -------------------------------------------------------------------------
+  // Human edits (final_args)
+  // -------------------------------------------------------------------------
+  it('executes EDITED args when the approver edited (default toolArgs mapper)', async () => {
+    let pollCount = 0
+    const editedApproval = {
+      ...approval('approved'),
+      final_args: { args: [50] }, // human cut 5000 → 50
+    }
+    const { fetch: f } = makeFetchMock([
+      (u, init) =>
+        u.endsWith('/api/v1/approvals') && init.method === 'POST'
+          ? { status: 201, body: createResponse('pending') }
+          : null,
+      (u, init) => {
+        if (u.includes(`/api/v1/approvals/${APPROVAL_ID}`) && init.method === 'GET') {
+          pollCount += 1
+          return { status: 200, body: pollCount === 1 ? approval('pending') : editedApproval }
+        }
+        return null
+      },
+      (u) =>
+        u.endsWith('/execution') ? { status: 200, body: executionResponse() } : null,
+    ])
+    client = new PliuzClient({ apiKey: 'k', baseUrl: BASE_URL, fetch: f })
+
+    const executedWith: number[] = []
+    const fn = gated({ client, pollIntervalMs: 5, timeoutMs: 2000 }, (cents: number) => {
+      executedWith.push(cents)
+      return cents
+    })
+
+    const result = await fn(5000)
+    expect(result).toBe(50)
+    expect(executedWith).toEqual([50]) // NOT the original 5000
+  })
+
+  it('throws PliuzEditNotApplicableError on edit with custom toolArgs mapper (no applyFinalArgs)', async () => {
+    let pollCount = 0
+    const editedApproval = {
+      ...approval('approved'),
+      final_args: { amount_cents: 50 },
+    }
+    const { fetch: f } = makeFetchMock([
+      (u, init) =>
+        u.endsWith('/api/v1/approvals') && init.method === 'POST'
+          ? { status: 201, body: createResponse('pending') }
+          : null,
+      (u, init) => {
+        if (u.includes(`/api/v1/approvals/${APPROVAL_ID}`) && init.method === 'GET') {
+          pollCount += 1
+          return { status: 200, body: pollCount === 1 ? approval('pending') : editedApproval }
+        }
+        return null
+      },
+    ])
+    client = new PliuzClient({ apiKey: 'k', baseUrl: BASE_URL, fetch: f })
+
+    const fn = gated(
+      {
+        client,
+        pollIntervalMs: 5,
+        timeoutMs: 2000,
+        toolArgs: (cents: number) => ({ amount_cents: cents }),
+      },
+      (cents: number) => cents,
+    )
+    // Refuses to run the ORIGINAL (unapproved) args.
+    await expect(fn(5000)).rejects.toBeInstanceOf(PliuzEditNotApplicableError)
+  })
+
+  it('honors applyFinalArgs for custom mappers on edited approvals', async () => {
+    let pollCount = 0
+    const editedApproval = {
+      ...approval('approved'),
+      final_args: { amount_cents: 50 },
+    }
+    const { fetch: f } = makeFetchMock([
+      (u, init) =>
+        u.endsWith('/api/v1/approvals') && init.method === 'POST'
+          ? { status: 201, body: createResponse('pending') }
+          : null,
+      (u, init) => {
+        if (u.includes(`/api/v1/approvals/${APPROVAL_ID}`) && init.method === 'GET') {
+          pollCount += 1
+          return { status: 200, body: pollCount === 1 ? approval('pending') : editedApproval }
+        }
+        return null
+      },
+      (u) =>
+        u.endsWith('/execution') ? { status: 200, body: executionResponse() } : null,
+    ])
+    client = new PliuzClient({ apiKey: 'k', baseUrl: BASE_URL, fetch: f })
+
+    const fn = gated(
+      {
+        client,
+        pollIntervalMs: 5,
+        timeoutMs: 2000,
+        toolArgs: (cents: number) => ({ amount_cents: cents }),
+        applyFinalArgs: (finalArgs) => [finalArgs.amount_cents as number] as const,
+      },
+      (cents: number) => cents,
+    )
+    expect(await fn(5000)).toBe(50)
+  })
+
+  // -------------------------------------------------------------------------
+  // Excerpt redaction + awaited report
+  // -------------------------------------------------------------------------
+  it('redacts the execution excerpt with the same paths as tool_args', async () => {
+    const { fetch: f, calls } = makeFetchMock([
+      (u, init) =>
+        u.endsWith('/api/v1/approvals') && init.method === 'POST'
+          ? { status: 201, body: createResponse('approved') }
+          : null,
+      (u) =>
+        u.endsWith('/execution') ? { status: 200, body: executionResponse() } : null,
+    ])
+    client = new PliuzClient({ apiKey: 'k', baseUrl: BASE_URL, fetch: f })
+
+    const fn = gated(
+      {
+        client,
+        redact: ['ssn'],
+        toolArgs: (ssn: string) => ({ ssn }),
+      },
+      (ssn: string) => ({ ssn, ok: true }), // tool echoes the sensitive field back
+    )
+    await fn('123-45-6789')
+
+    // Report is AWAITED, so the call is guaranteed to be recorded by now.
+    const execCall = calls.find((c) => c.url.endsWith('/execution'))
+    expect(execCall).toBeDefined()
+    const excerpt = (execCall?.body as { target_response_excerpt: string }).target_response_excerpt
+    expect(excerpt).toContain('<redacted>')
+    expect(excerpt).not.toContain('123-45-6789')
   })
 })

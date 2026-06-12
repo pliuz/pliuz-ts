@@ -45,7 +45,7 @@ describe('PliuzClient construction', () => {
   })
 
   it('uses default base URL when not provided', () => {
-    expect(DEFAULT_BASE_URL).toBe('https://pliuz-dev.vercel.app')
+    expect(DEFAULT_BASE_URL).toBe('https://pliuz.com')
   })
 })
 
