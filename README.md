@@ -1,3 +1,22 @@
+> # ⚠️ Archived mirror — the code below is out of date
+>
+> This repository was a public mirror of the Pliuz TypeScript SDK. It stopped being updated on
+> **2026-06-12** and no longer reflects the published package.
+>
+> |  |  |
+> |---|---|
+> | Version in this repository | **0.2.1** |
+> | Version published on npm | **0.5.0** |
+>
+> **The published package is the source of truth**, not this code:
+> **https://www.npmjs.com/package/@pliuz/sdk** — install with `npm install @pliuz/sdk`.
+>
+> Everything below is kept for reference only. Reading it to judge what the SDK does today will
+> give you the wrong answer — which is exactly why this mirror was archived on **2026-09-07**
+> instead of being left to drift further.
+
+---
+
 # @pliuz/sdk — TypeScript SDK
 
 [![npm](https://img.shields.io/npm/v/@pliuz/sdk)](https://www.npmjs.com/package/@pliuz/sdk)
